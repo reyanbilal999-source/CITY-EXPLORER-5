@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>City Explorer — Rainy Night 3D</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#07101a;color:#fff;font-family:system-ui,Arial}
+#game{display:block;width:100%;height:100%;touch-action:none}
+#top{position:fixed;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;gap:10px}
+.panel{background:#07131de0;border:1px solid #a9d7e533;border-radius:12px;padding:10px 13px;backdrop-filter:blur(10px);font-size:12px;line-height:1.5;box-shadow:0 8px 30px #0006}
+#title{font-weight:800;letter-spacing:1.5px;font-size:14px}#mission{max-width:260px}#toast{color:#ffe18a;font-weight:700}
+#touch{position:fixed;bottom:18px;left:14px;right:14px;display:none;justify-content:space-between;align-items:end;pointer-events:none}
+.pad{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,44px);gap:5px;pointer-events:auto}
+button{background:#102333dd;border:1px solid #b7e8ff66;color:white;border-radius:10px;font-weight:700;padding:12px;touch-action:none}
+.pad button{font-size:18px}.blank{visibility:hidden}.actions{display:flex;gap:8px;pointer-events:auto}
+@media(pointer:coarse){#touch{display:flex}#help{display:none}}
+#help{position:fixed;right:12px;top:95px;max-width:175px}
+#loading{position:fixed;inset:0;display:grid;place-items:center;background:#07101a;z-index:5;font-weight:700;letter-spacing:1px}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="loading">BUILDING YOUR 3D CITY…</div>
+<canvas id="game"></canvas>
+<div id="top">
+ <div class="panel"><div id="title">🌧 CITY EXPLORER · 3D</div><div id="status">On foot · Rainy night</div><div>Driving gates: <b id="score">0 / 5</b> · Coins: <b id="coins">0</b></div><div id="toast">Find the glowing checkpoint</div></div>
+ <div class="panel" id="help"><b>CONTROLS</b><br>WASD / arrows: move<br>Mouse drag: look around<br>E: enter / exit car<br>Drive through all 5 gates</div>
+</div>
+<div id="touch">
+ <div class="pad"><button class="blank"></button><button data-key="w">▲</button><button class="blank"></button><button data-key="a">◀</button><button data-key="s">▼</button><button data-key="d">▶</button></div>
+ <div class="actions"><button id="enter">ENTER / EXIT</button></div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import {EffectComposer} from 'three/addons/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/addons/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
+import {Reflector} from 'three/addons/objects/Reflector.js';
+
+const canvas=document.querySelector('#game');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x101e2c);scene.fog=new THREE.FogExp2(0x263847,0.009);
+const camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,500);
+const composer=new EffectComposer(renderer);composer.addPass(new RenderPass(scene,camera));
+const bloom=new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.8,.55,.78);composer.addPass(bloom);
+
+scene.add(new THREE.HemisphereLight(0x9ebed8,0x18221d,1.25));
+const moon=new THREE.DirectionalLight(0xa8c9ff,2.0);moon.position.set(-45,70,30);moon.castShadow=true;moon.shadow.mapSize.set(2048,2048);moon.shadow.camera.left=-90;moon.shadow.camera.right=90;moon.shadow.camera.top=90;moon.shadow.camera.bottom=-90;scene.add(moon);
+const warm=new THREE.PointLight(0xffb76b,55,38,2);warm.position.set(4,8,2);scene.add(warm);
+
+// Procedural PBR surface maps: rough concrete and asphalt detail.
+function noiseTexture(base, speck, size=256, repeat=8){
+ const c=document.createElement('canvas');c.width=c.height=size;const x=c.getContext('2d');x.fillStyle=base;x.fillRect(0,0,size,size);
+ for(let i=0;i<6500;i++){x.globalAlpha=Math.random()*.22;x.fillStyle=speck;let r=Math.random()*3+0.4;x.fillRect(Math.random()*size,Math.random()*size,r,r)}
+ x.globalAlpha=1;const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(repeat,repeat);t.colorSpace=THREE.SRGBColorSpace;return t;
+}
+const asphaltMap=noiseTexture('#30383d','#9ba5a8',256,22), concreteMap=noiseTexture('#667078','#d2d5d1',256,3);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(260,260),new THREE.MeshStandardMaterial({map:asphaltMap,roughness:.92,metalness:.05}));ground.rotation.x=-Math.PI/2;ground.position.y=-.08;ground.receiveShadow=true;scene.add(ground);
+const roadMat=new THREE.MeshStandardMaterial({color:0x20282e,roughness:.48,metalness:.18,map:asphaltMap});
+function box(w,h,d,mat,x,y,z){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;scene.add(m);return m}
+box(260,.12,260,new THREE.MeshStandardMaterial({color:0x18251f,roughness:1}),0,-.18,0);
+// Road grid and lane markings
+for(let k=-2;k<=2;k++){
+ box(15,.035,260,roadMat,k*42,.005,0);box(260,.035,15,roadMat,0,.006,k*42);
+ for(let n=-9;n<=9;n++){box(.18,.045,3,new THREE.MeshStandardMaterial({color:0xc6b98b,roughness:.8}),k*42,.04,n*14);box(3,.045,.18,new THREE.MeshStandardMaterial({color:0xc6b98b,roughness:.8}),n*14,.04,k*42)}
+}
+// Buildings with layered facades, window grids, roof details and varied geometry.
+const buildingMats=[0x53616b,0x6a625a,0x777b79,0x4c5964,0x82786a].map(c=>new THREE.MeshStandardMaterial({color:c,map:concreteMap,roughness:.82,metalness:.08}));
+const windowMat=new THREE.MeshStandardMaterial({color:0x9ac9d9,emissive:0x75cfff,emissiveIntensity:1.1,roughness:.22,metalness:.35});
+const darkWindow=new THREE.MeshStandardMaterial({color:0x182a38,roughness:.25,metalness:.4});
+for(let gx=-2;gx<=2;gx++)for(let gz=-2;gz<=2;gz++){
+ if(Math.abs(gx)<1&&Math.abs(gz)<1)continue;
+ for(let side=0;side<2;side++){
+  const x=gx*42+(side?12:-12),z=gz*42+(side?-12:12),w=12+Math.random()*7,d=11+Math.random()*7,h=12+Math.random()*35;
+  const mat=buildingMats[Math.floor(Math.random()*buildingMats.length)];
+  box(w,h,d,mat,x,h/2,z);
+  // facade window bands
+  const cols=Math.max(2,Math.floor(w/2.5)),rows=Math.max(2,Math.floor(h/3.2));
+  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+   const lit=Math.random()>.35;
+   const wx=x-w/2+.9+c*(w-1.8)/cols,wz=z-d/2-.025;
+   const win=new THREE.Mesh(new THREE.BoxGeometry(.78,1.05,.07),lit?windowMat:darkWindow);
+   win.position.set(wx,1.8+r*3.1,wz);scene.add(win);
+  }
+  box(w+.35,.45,d+.35,new THREE.MeshStandardMaterial({color:0x333e46,roughness:.7}),x,h+.22,z);
+  // rooftop utility block
+  box(w*.28,1.5,d*.3,new THREE.MeshStandardMaterial({color:0x39434a,roughness:.8}),x,h+1,z);
+ }
+}
+// Street lamps with emissive bulbs
+for(let x=-105;x<=105;x+=21)for(let z=-105;z<=105;z+=42){
+ const pole=new THREE.Mesh(new THREE.CylinderGeometry(.09,.13,6,8),new THREE.MeshStandardMaterial({color:0x26343b,metalness:.8,roughness:.35}));pole.position.set(x,3,z);scene.add(pole);
+ const arm=box(1.2,.12,.12,new THREE.MeshStandardMaterial({color:0x26343b,metalness:.8}),x+.48,5.7,z);
+ const bulb=new THREE.Mesh(new THREE.SphereGeometry(.22,12,8),new THREE.MeshStandardMaterial({color:0xffd59a,emissive:0xffa94d,emissiveIntensity:4}));bulb.position.set(x+.95,5.55,z);scene.add(bulb);
+ const l=new THREE.PointLight(0xffb66d,13,15,2);l.position.copy(bulb.position);scene.add(l);
+}
+// Rain-slick puddles with real planar reflections (limited count for mobile performance)
+const puddleMat=new THREE.MeshStandardMaterial({color:0x526c79,metalness:.82,roughness:.12});
+for(const [x,z,w,d] of [[-18,-8,8,3],[17,11,7,3],[-6,31,6,2],[29,-27,8,3]]){
+ const reflector=new Reflector(new THREE.PlaneGeometry(w,d),{clipBias:.003,textureWidth:512,textureHeight:512,color:0x82939b});
+ reflector.rotation.x=-Math.PI/2;reflector.position.set(x,.025,z);scene.add(reflector);
+}
+// Car, wheels, player avatar
+const car=new THREE.Group();scene.add(car);car.position.set(2,.0,4);
+const carBody=new THREE.MeshStandardMaterial({color:0x9d1f27,metalness:.78,roughness:.23});
+const glass=new THREE.MeshPhysicalMaterial({color:0x8ebdca,metalness:.4,roughness:.12,transparent:true,opacity:.72,clearcoat:1});
+const body=new THREE.Mesh(new THREE.BoxGeometry(3.5,.85,1.8),carBody);body.position.y=.85;body.castShadow=true;car.add(body);
+const cabin=new THREE.Mesh(new THREE.BoxGeometry(1.8,.85,1.55),glass);cabin.position.set(-.25,1.55,0);cabin.castShadow=true;car.add(cabin);
+const wheels=[];for(const x of [-1.1,1.1])for(const z of [-.95,.95]){const wh=new THREE.Mesh(new THREE.CylinderGeometry(.42,.42,.28,18),new THREE.MeshStandardMaterial({color:0x111519,roughness:.9}));wh.rotation.x=Math.PI/2;wh.position.set(x,.45,z);car.add(wh);wheels.push(wh)}
+function lamp(x,z){const m=new THREE.Mesh(new THREE.BoxGeometry(.18,.18,.08),new THREE.MeshStandardMaterial({color:0xffffff,emissive:0xffffff,emissiveIntensity:3}));m.position.set(x,.92,z);car.add(m)}lamp(1.77,-.55);lamp(1.77,.55);
+const player=new THREE.Group();scene.add(player);
+const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.42,.85,4,8),new THREE.MeshStandardMaterial({color:0x243f66,roughness:.78}));torso.position.y=1.05;torso.castShadow=true;player.add(torso);
+const head=new THREE.Mesh(new THREE.SphereGeometry(.32,16,12),new THREE.MeshStandardMaterial({color:0xc58d68,roughness:.8}));head.position.y=1.85;player.add(head);player.position.set(-3,0,4);
+let inCar=false,carSpeed=0,heading=0,coins=0,gateIndex=0;
+const gates=[[-28,-24],[34,-26],[35,32],[-32,35],[0,75]].map(([x,z])=>new THREE.Vector3(x,1,z));
+const ring=new THREE.Mesh(new THREE.TorusGeometry(2.1,.16,10,36),new THREE.MeshStandardMaterial({color:0xffd34f,emissive:0xffb900,emissiveIntensity:3,metalness:.25,roughness:.25}));scene.add(ring);
+function setGate(){if(gateIndex<gates.length){ring.position.set(gates[gateIndex].x,1.4,gates[gateIndex].z);ring.visible=true}else ring.visible=false}setGate();
+// Rain particle system
+const rainCount=1500,rainGeo=new THREE.BufferGeometry(),rainPos=new Float32Array(rainCount*3);
+for(let i=0;i<rainCount;i++){rainPos[i*3]=(Math.random()-.5)*130;rainPos[i*3+1]=Math.random()*55;rainPos[i*3+2]=(Math.random()-.5)*130}
+rainGeo.setAttribute('position',new THREE.BufferAttribute(rainPos,3));
+const rain=new THREE.Points(rainGeo,new THREE.PointsMaterial({color:0xb8d9ed,size:.11,transparent:true,opacity:.58}));scene.add(rain);
+// Fog layers as soft translucent drifting planes, plus exponential scene fog.
+const fogLayers=[];for(let i=0;i<7;i++){const m=new THREE.Mesh(new THREE.PlaneGeometry(85,18),new THREE.MeshBasicMaterial({color:0x9ab5c1,transparent:true,opacity:.035,depthWrite:false}));m.position.set((Math.random()-.5)*100,2+i*1.2,(Math.random()-.5)*100);m.rotation.x=-.08;scene.add(m);fogLayers.push(m)}
+const keys={};addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key.toLowerCase()==='e')toggleCar()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.querySelectorAll('[data-key]').forEach(b=>{const k=b.dataset.key;b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true});['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false))});
+document.querySelector('#enter').onclick=toggleCar;
+function toggleCar(){if(inCar){inCar=false;player.position.set(car.position.x-3,0,car.position.z);player.visible=true;carSpeed=0}else if(player.position.distanceTo(car.position)<6){inCar=true;player.visible=false}}
+let yaw=0,pitch=.22,drag=false,lastX=0,lastY=0;
+canvas.addEventListener('pointerdown',e=>{drag=true;lastX=e.clientX;lastY=e.clientY;canvas.setPointerCapture(e.pointerId)});
+canvas.addEventListener('pointerup',()=>drag=false);canvas.addEventListener('pointermove',e=>{if(!drag)return;yaw-=(e.clientX-lastX)*.004;pitch=THREE.MathUtils.clamp(pitch+(e.clientY-lastY)*.003,-.15,.7);lastX=e.clientX;lastY=e.clientY});
+const clock=new THREE.Clock();
+function update(dt){
+ const forward=(keys.w||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),turn=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0);
+ if(inCar){carSpeed=THREE.MathUtils.clamp(carSpeed+forward*dt*15,-7,18);carSpeed*=Math.pow(.985,dt*60);heading+=turn*dt*1.65*(.25+Math.abs(carSpeed)/12);car.rotation.y=heading;car.position.x+=Math.sin(heading)*carSpeed*dt;car.position.z+=Math.cos(heading)*carSpeed*dt;wheels.forEach(w=>w.rotation.z+=carSpeed*dt*2.5)}
+ else{const dir=new THREE.Vector3(turn,0,-forward);if(dir.lengthSq()>0){dir.normalize().applyAxisAngle(new THREE.Vector3(0,1,0),yaw);player.position.addScaledVector(dir,dt*7);player.rotation.y=Math.atan2(dir.x,dir.z)}}
+ const actor=inCar?car:player;
+ if(gateIndex<gates.length&&actor.position.distanceTo(gates[gateIndex])<4){gateIndex++;coins+=100;document.querySelector('#score').textContent=gateIndex+' / 5';document.querySelector('#coins').textContent=coins;document.querySelector('#toast').textContent=gateIndex===5?'Driving challenge complete! +500 coins':'Checkpoint cleared! +100 coins';setGate()}
+ const target=actor.position.clone().add(new THREE.Vector3(Math.sin(yaw)*-11,6+pitch*7,Math.cos(yaw)*-11));
+ camera.position.lerp(target,1-Math.exp(-dt*4));camera.lookAt(actor.position.x,actor.position.y+1.2,actor.position.z);
+ ring.rotation.y+=dt*.7;ring.material.emissiveIntensity=2.4+Math.sin(clock.elapsedTime*4)*.8;
+ const a=rain.geometry.attributes.position.array;for(let i=0;i<rainCount;i++){a[i*3+1]-=dt*32;if(a[i*3+1]<0){a[i*3+1]=45+Math.random()*12;a[i*3]=actor.position.x+(Math.random()-.5)*120;a[i*3+2]=actor.position.z+(Math.random()-.5)*120}}rain.geometry.attributes.position.needsUpdate=true;rain.position.x=actor.position.x;rain.position.z=actor.position.z;
+ fogLayers.forEach((f,i)=>{f.position.x+=Math.sin(clock.elapsedTime*.15+i)*dt*.18;f.position.z+=Math.cos(clock.elapsedTime*.13+i)*dt*.15});
+ document.querySelector('#status').textContent=(inCar?'Driving':'On foot')+' · Rainy night · '+(renderer.capabilities.isWebGL2?'WebGL2':'WebGL');
+}
+function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.04);update(dt);composer.render()}animate();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);composer.setSize(innerWidth,innerHeight);bloom.setSize(innerWidth,innerHeight)});
+document.querySelector('#loading').style.display='none';
+</script>
+</body></html>
